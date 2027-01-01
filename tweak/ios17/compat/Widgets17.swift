@@ -41,3 +41,13 @@ extension Image {
 extension AppIntentTimelineProvider {
     public func relevance() async -> WidgetRelevance<Intent> { WidgetRelevance() }
 }
+
+#if ENCORE_HOST18
+// Places of iOS 26 that iOS 18.6 does not name. An iPhone shows a widget in none of them, so each is a place an iPhone never uses either:
+// a widget told to keep away from one (disfavoredLocations) is shown as before.
+extension WidgetLocation {
+    public static var carPlay: WidgetLocation { .iPhoneWidgetsOnMac }
+    public static var smartStack: WidgetLocation { .iPhoneWidgetsOnMac }
+    public static var watchFace: WidgetLocation { .iPhoneWidgetsOnMac }
+}
+#endif

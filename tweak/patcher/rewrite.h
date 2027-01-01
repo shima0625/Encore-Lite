@@ -52,6 +52,8 @@ struct RewriteSettings {
     // the App Store leaves out for a phone that reports iOS 26 or later.
     mutable bool lacksSpan = false;
     bool preferHostProviders = false;                        // route moved symbols to this OS's overlays before Encore
+    // Leave __DATA_CONST read-only. iOS 18's dyld refuses a library built for iOS 26 whose __DATA_CONST is not (X Chat's XKotlin).
+    bool keepReadOnlyData = false;
 };
 
 struct RewriteReport {

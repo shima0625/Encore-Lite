@@ -250,9 +250,21 @@ private struct EncoreAnything<Content>: View {
     let content: Content
     var body: Never { fatalError() }
 }
+#if ENCORE_HOST18
+// ForEach.init(_:id:content:) where Content: View, as iOS 13 and later export it.
+@_silgen_name("$s7SwiftUI7ForEachVA2A4ViewR0_rlE_2id7contentACyxq_q0_Gx_s7KeyPathCy7ElementQzq_Gq0_AKctcfC")
+private func encoreViewForEach<Data: RandomAccessCollection, ID: Hashable, Content: View>(
+    _ data: __owned Data, _ id: __owned KeyPath<Data.Element, ID>, _ content: __owned @escaping (Data.Element) -> Content) -> ForEach<Data, ID, Content>
+#endif
 extension ForEach {
     fileprivate static func made(_ data: Data, _ id: KeyPath<Data.Element, ID>, _ content: @escaping (Data.Element) -> Content) -> Self {
+#if ENCORE_HOST18
+        // Built for iOS 18 the call below would be the SDK's inlined initializer, which calls create and so this again, until the stack
+        // is gone (Google Finance, Antigravity). The initializer for views that every iOS has is named instead.
+        let made: ForEach<Data, ID, EncoreAnything<Content>> = encoreViewForEach(data, id) { EncoreAnything(content: content($0)) }
+#else
         let made = ForEach<Data, ID, EncoreAnything<Content>>(data, id: id) { EncoreAnything(content: content($0)) }
+#endif
         return withUnsafePointer(to: made) { UnsafeRawPointer($0).assumingMemoryBound(to: Self.self).pointee }
     }
     public static func create(_ data: Data, id: KeyPath<Data.Element, ID>, content: @escaping (Data.Element) -> Content) -> ForEach<Data, ID, Content> {
@@ -265,10 +277,22 @@ extension ForEach where ID == Data.Element.ID, Data.Element: Identifiable {
 extension ForEach where Data == Range<Int>, ID == Int {
     public static func create(_ data: Range<Int>, content: @escaping (Int) -> Content) -> ForEach<Data, ID, Content> { made(data, \.self, content) }
 }
+#if ENCORE_HOST18
+// Section.init(header:footer:content:) where all three are views, as iOS 13 and later export it (iOS 18.6 exports no other initializer
+// for three views). Named for the reason ForEach's is.
+@_silgen_name("$s7SwiftUI7SectionVA2A4ViewRzAaDR_AaDR0_rlE6header6footer7contentACyxq_q0_Gx_q0_q_yXEtcfC")
+private func encoreViewSection<Parent: View, Content: View, Footer: View>(
+    _ header: __owned Parent, _ footer: __owned Footer, _ content: () -> Content) -> SwiftUI.Section<Parent, Content, Footer>
+#endif
 extension SwiftUI.Section {
     public static func create(isExpanded: Binding<Bool>? = nil, content: Content, header: Parent, footer: Footer) -> SwiftUI.Section<Parent, Content, Footer> {
+#if ENCORE_HOST18
+        let made: SwiftUI.Section<EncoreAnything<Parent>, EncoreAnything<Content>, EncoreAnything<Footer>> = encoreViewSection(
+            EncoreAnything(content: header), EncoreAnything(content: footer), { EncoreAnything(content: content) })
+#else
         let made = SwiftUI.Section<EncoreAnything<Parent>, EncoreAnything<Content>, EncoreAnything<Footer>>(
             content: { EncoreAnything(content: content) }, header: { EncoreAnything(content: header) }, footer: { EncoreAnything(content: footer) })
+#endif
         return withUnsafePointer(to: made) { UnsafeRawPointer($0).assumingMemoryBound(to: SwiftUI.Section<Parent, Content, Footer>.self).pointee }
     }
 }

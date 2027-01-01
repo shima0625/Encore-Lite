@@ -645,6 +645,12 @@ static void fillMissingFunctions(const struct mach_header *header, intptr_t slid
     if (info.lazy) fillTable(mh, slide, &info, info.lazy, fh, dl.dli_fname, all);
 }
 
+// A slot that may be read-only for good: iOS 18 keeps __DATA_CONST of a library for iOS 26 so, and only a copy of the page can be written then.
+static void makeWritable(void *at) {
+    if (vm_protect(mach_task_self(), (vm_address_t)at, 8, false, VM_PROT_READ | VM_PROT_WRITE))
+        vm_protect(mach_task_self(), (vm_address_t)at, 8, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+}
+
 static void fillTable(const struct mach_header_64 *mh, intptr_t slide, const ImageInfo *info, const struct section_64 *table,
                       const struct dyld_chained_fixups_header *fh, const char *path, bool all) {
     const char *symbols = (const char *)fh + fh->symbols_offset;
@@ -690,7 +696,7 @@ static void fillTable(const struct mach_header_64 *mh, intptr_t slide, const Ima
             }
             gNames[gUsed] = symbols + imp.name_offset;
             gImages[gUsed] = image;
-            vm_protect(mach_task_self(), (vm_address_t)&got[i], 8, false, VM_PROT_READ | VM_PROT_WRITE);
+            makeWritable(&got[i]);
             got[i] = (uint64_t)(uintptr_t)(encoreMissingThunks + 8 * gUsed);
             gUsed++;
         }

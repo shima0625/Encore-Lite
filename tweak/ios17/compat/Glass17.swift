@@ -265,3 +265,19 @@ extension ControlSize: Comparable {
     private var place: Int { ControlSize.allCases.firstIndex(of: self) ?? 0 }
     public static func < (a: ControlSize, b: ControlSize) -> Bool { a.place < b.place }
 }
+
+#if ENCORE_HOST18
+// MARK: - Lists and corners of iOS 26 that Claude builds its views with
+// The type each of these returns is part of the app's own view types: without it SwiftUI is handed no type at all and crashes (issue 338 upstream).
+extension View {
+    // Only all four edges can be said with the insets iOS 18 has; for some of them the row keeps its own.
+    nonisolated public func listRowInsets(_ edges: Edge.Set = .all, _ length: CGFloat?) -> some View {
+        listRowInsets(edges == .all ? length.map { EdgeInsets(top: $0, leading: $0, bottom: $0, trailing: $0) } : nil)
+    }
+    nonisolated public func listSectionMargins(_ edges: Edge.Set = .all, _ length: CGFloat?) -> some View { self }
+    nonisolated public func containerCornerOffset(_ edges: Edge.Set, sizeToFit: Bool = false) -> some View { self }
+}
+extension ScrollPosition {
+    public var y: CGFloat? { point?.y }
+}
+#endif

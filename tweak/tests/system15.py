@@ -50,7 +50,7 @@ def main():
             (14, 8): unsupported, (15, 0): (15, 0, -1), (15, 1): (15, 0, -1), (15, 6): (15, 0, -1), (15, 8): (15, 0, -1),
             (16, 0): (16, 0, -1), (16, 7): (16, 0, -1),
             (17, 0): (17, 0, 3), (17, 3): (17, 0, 3), (17, 4): unsupported,
-            (18, 0): unsupported,
+            (18, 0): unsupported, (18, 5): unsupported, (18, 6): (18, 6, 6), (18, 7): unsupported, (26, 0): unsupported,
         }
         for (major, minor), want in cases.items():
             got = run(['for', str(major), str(minor)])

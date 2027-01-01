@@ -651,11 +651,16 @@ Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &S, const Findi
     auto absentFramework = [&](const std::string &path) { return starts(path, "/System/Library/Frameworks/") && !sys.ships(path); };
 
     uint64_t firstData = 0;
+    // dyld on iOS 18 refuses a library for iOS 26 whose __DATA_CONST is not read-only, and one patched by an older version of this lost the flag: it comes
+    // back there. A program is taken without it, and what the library fills in at launch is written into it in place: there it goes, as before iOS 18.
+    uint32_t builtFor = 0;
+    eachCommand(data, [&](uint32_t cmd, uint32_t, uint64_t at) { if (cmd == 0x32) builtFor = std::max(load<uint32_t>(data, at + 12), load<uint32_t>(data, at + 16)); });
+    const bool readOnlyData = S.keepReadOnlyData && builtFor >> 16 >= 26 && load<uint32_t>(data, 12) != 2;      // 2: MH_EXECUTE
     eachCommand(data, [&](uint32_t cmd, uint32_t, uint64_t at) {
         if (cmd == LC_SEGMENT) {
             char name[17] = {}; memcpy(name, data.data() + at + 8, 16);
             uint32_t flags = load<uint32_t>(data, at + 68);
-            if (!strcmp(name, "__DATA_CONST") && flags & READ_ONLY) store<uint32_t>(data, at + 68, flags & ~READ_ONLY);
+            if (!strcmp(name, "__DATA_CONST")) store<uint32_t>(data, at + 68, readOnlyData ? flags | READ_ONLY : flags & ~READ_ONLY);
             auto note = [&](uint64_t offset) { if (offset && (!firstData || offset < firstData)) firstData = offset; };
             note(load<uint64_t>(data, at + 40));
             for (uint32_t i = 0, n = load<uint32_t>(data, at + 64); i < n; i++) note(load<uint32_t>(data, at + 72 + (uint64_t)i * 80 + 48));

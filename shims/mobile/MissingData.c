@@ -92,6 +92,12 @@ static uint64_t stubSlot(uint64_t stubAddr, const uint32_t *code) {
     return ((stubAddr & ~0xfffULL) + imm) + ((ldr >> 10) & 0xfff) * 8;
 }
 
+// A slot that may be read-only for good: iOS 18 keeps __DATA_CONST of a library for iOS 26 so, and only a copy of the page can be written then.
+static void makeWritable(void *at) {
+    if (vm_protect(mach_task_self(), (vm_address_t)at, 8, false, VM_PROT_READ | VM_PROT_WRITE))
+        vm_protect(mach_task_self(), (vm_address_t)at, 8, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+}
+
 static void zeroMissingData(const struct mach_header *header, intptr_t slide) {
     if (header->magic != MH_MAGIC_64) return;
     const struct mach_header_64 *mh = (const void *)header;
@@ -139,13 +145,13 @@ static void zeroMissingData(const struct mach_header *header, intptr_t slide) {
             // such classes valid, where nil would crash them.
             void *cls = encorePlaceholderClass(name + 14);
             if (cls) {
-                vm_protect(mach_task_self(), (vm_address_t)&got[i], 8, false, VM_PROT_READ | VM_PROT_WRITE);
+                makeWritable(&got[i]);
                 got[i] = (uint64_t)(uintptr_t)cls;
             }
             continue;
         }
         if (!strncmp(name, "_$s", 3) || !strncmp(name, "_OBJC_", 6)) continue;
-        vm_protect(mach_task_self(), (vm_address_t)&got[i], 8, false, VM_PROT_READ | VM_PROT_WRITE);
+        makeWritable(&got[i]);
         uint64_t *cell = (uint64_t *)kZeroData;
         if (looksLikeStringConstant(name)) {
             uint64_t *own = calloc(1, 8);

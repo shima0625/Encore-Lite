@@ -25,11 +25,13 @@ extern void *encore_get_contig_metadata(void);
 __attribute__((constructor))
 static void encore_init_static_array_meta(void) {
     extern unsigned char encore_static_array_meta[512] __asm__("_$ss20__StaticArrayStorageCN");
+#if !defined(ENCORE_SYSTEM) || ENCORE_SYSTEM < 18      // iOS 18 has __StaticArrayStorage: the symbol would be the system's class
     void *dst = (void *)encore_static_array_meta;
     void *src = encore_get_contig_metadata();
     if (dst && src) {
         memcpy(dst, src, 512);
     }
+#endif
     // On iOS 15.6 the original bridge lives in the Swift Foundation overlay, not Foundation.framework; looking it up
     // through RTLD_DEFAULT would find this library's own symbol and recurse.
     void *orig = 0;

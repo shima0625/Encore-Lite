@@ -392,6 +392,7 @@ static RewriteSettings settingsFrom(NSString *data, NSString *compatLibrary) {
     RewriteSettings s; s.compatPath = kCompatName.UTF8String;
     s.runtimeHooks = kSystem->runtimeHooks;
     s.preferHostProviders = kSystem->major == 15;
+    s.keepReadOnlyData = kSystem->major >= 18;
     s.catalog = readLines([data stringByAppendingPathComponent:@"catalog.tsv"], false);
     s.forced = readLines([data stringByAppendingPathComponent:@"forced.txt"], true);
     s.splitOverlaySymbols = readLines([data stringByAppendingPathComponent:@"split-overlays.txt"], true);
@@ -413,6 +414,7 @@ static NSString *adapterOf(const RewriteSettings &s) {
     for (auto &l : s.reexportedLibraries) add(l);
     if (!s.runtimeHooks.empty()) add(s.runtimeHooks);
     if (s.preferHostProviders) add("prefer-host 2");
+    if (s.keepReadOnlyData) add("read-only data 2");     // apps patched before it kept __DATA_CONST read-only are patched again
     unsigned char h[32]; CC_SHA256_Final(h, &c);
     NSMutableString *hex = [NSMutableString string]; for (unsigned char b : h) [hex appendFormat:@"%02x", b]; return hex;
 }

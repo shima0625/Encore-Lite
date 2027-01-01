@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Build EncoreApps17.dylib: what apps for iOS 18 need and iOS 17.0 lacks, and nothing iOS 17.0 has.
+"""Build EncoreApps17.dylib: what apps for iOS 18 need and iOS 17.0 lacks, and nothing iOS 17.0 has. With VERSION 18.6, EncoreApps18.dylib:
+what apps for iOS 26 need and iOS 18.6 lacks, against the newer system named by ENCORE_NEWER (26.2), read by reference.py as well.
 
   build_compat.py VERSION [WANTED]        VERSION: 17.0, 17.1 ... as given to reference.py, which has to have read that system
                                           WANTED: names some app lacks, one per line, to report which of them are covered
@@ -7,7 +8,7 @@
 A name is exported if the current SDK has it and iOS 17.0 has not (build/ios17/sdk.txt and ref/VERSION/have.txt), or if it is in FORCED. A source that
 declares a type iOS 17.0 has would give that type twice: DEDUPED ones lose the declaration (without_dups.py), others stop the build.
 """
-import hashlib, json, re, subprocess, sys
+import hashlib, json, os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -23,11 +24,16 @@ VERSION = sys.argv[1]
 REF = ROOT / 'build/ios17/ref' / VERSION
 SHIMS, OUT = ROOT / 'shims', REF / 'compat'
 SWIFT_SOURCES = ROOT / 'build/modern/swiftrt/swift-6.4.2/stdlib/public/core'
-TARGET = mac_sdk.target('17.0')
+# iOS 18 (../ios18/system.h): the same shims, for apps of iOS 26, with iOS 26 as the newer system that iOS 17 has 18.6 for.
+HOST = int(VERSION.split('.')[0])
+LATER = '18.6' if HOST < 18 else os.environ.get('ENCORE_NEWER', '26.2')
+LIBRARY = 'EncoreApps%d.dylib' % HOST
+TARGET = mac_sdk.target('%d.0' % HOST)
 SWIFT = ['xcrun', 'swiftc', *mac_sdk.SWIFT, '-target', TARGET, '-O', '-wmo', '-enable-library-evolution', '-parse-as-library', '-suppress-warnings',
          '-Xfrontend', '-disable-availability-checking', '-Xfrontend', '-disable-autolink-frameworks', '-Xfrontend',
          '-disable-cross-import-overlays']
-CLANG = ['clang', '-target', TARGET, *mac_sdk.CLANG, '-O2', '-w', '-DENCORE_SYSTEM=17']
+if HOST >= 18: SWIFT += ['-DENCORE_HOST18']
+CLANG = ['clang', '-target', TARGET, *mac_sdk.CLANG, '-O2', '-w', '-DENCORE_SYSTEM=%d' % HOST] + (['-DENCORE_HAS_17_4'] if HOST >= 18 else [])
 # name, sources, ABI module name (None: the names are given in the source), more flags
 MODULES = [
     ('EncoreConcurrency', ['subviews/Concurrency.swift'], None, []),
@@ -216,11 +222,37 @@ if tuple(map(int, VERSION.split('.'))) >= (17, 2):
     ALWAYS.append('../tweak/ios17/compat/ExceptionPorts17.c')
     OWN += ['_%s_%s_exception_ports' % (who, what) for who in ('task', 'thread') for what in ('set', 'swap')]
 STANDINS = ['_encore_async_stub', '_encore_async_fp_stub']
+if HOST >= 18:
+    # Every group is salvaged: what of it iOS 18 has goes, and a group that then gives nothing is not linked. The ABI module is the module itself
+    # where none is given, so that a type iOS 18 has under that name (Synchronization.Atomic) is recognised.
+    seen18 = set()
+    def unique(name):           # two groups may have one name (EncoreLockedCamera): files and modules are named after them
+        name = name.split('@')[0]; base, i = name, 2
+        while name in seen18: name, i = '%s%d' % (base, i), i + 1
+        seen18.add(name); return name
+    SALVAGED = [(unique(n), s, a or n.split('@')[0], f) for n, s, a, f in MODULES + SALVAGED]
+    MODULES = []
+    # Classes, arrays and requirements iOS 18 has itself: ours would be there twice.
+    OWN_18 = ('WebCallback.m', 'Finance17.c', 'Glyph17.m', 'Traits17.m', 'SearchTab17.m', 'StaticArrays17.c', 'ModelContainer17.s', 'Resolvers17.s', 'ToolPicker.m', 'GameControllerInteraction.m')
+    CSOURCES = [s for s in CSOURCES if Path(s).name not in OWN_18]
+    ALWAYS = [s for s in ALWAYS if Path(s).name not in OWN_18]
+    # iOS 18.6's task creation reads the executor of a preference that newer compilers leave nil (ios18/TaskCreate18.c).
+    CSOURCES.append('../tweak/ios18/TaskCreate18.c'); ALWAYS.append('../tweak/ios18/TaskCreate18.c'); OWN.append('_swift_task_create')
+    # iOS 18's SwiftUI has Tab and SwiftData has #Index and #Unique; FinanceKit has the bank data since 17.4.
+    FORCED = [s for s in FORCED if not s.startswith(('_$s7SwiftUI3TabV', '_$s9SwiftData6SchemaC16PropertyMetadataV', '_$s10FinanceKit'))]
+    # Constant arrays are iOS 18's own (__StaticArrayStorage), and so is their way to Objective-C (StaticArrays17.c is left out).
+    FORCED.remove('_$sSa10FoundationE19_bridgeToObjectiveCSo7NSArrayCyF')
+    # Spring.update is right from iOS 17.4 on.
+    REPLACED = {k: v for k, v in REPLACED.items() if 'encoreUpdate' not in k}
 
 
 def defined_names(path):        # also those that only are another name of something the system has ("I")
     lines = [l.split() for l in subprocess.check_output(['nm', '-g', path], text=True).splitlines()]
     return [w[2] if len(w[0]) == 16 else w[1] for w in lines if len(w) > 1 and w[0] != 'U' and (len(w[0]) == 16 or w[0] == 'I')]
+
+
+def undefined_names(path):
+    return [l.split()[-1] for l in subprocess.check_output(['nm', '-gu', path], text=True).splitlines() if l.strip() and not l.endswith(':')]
 
 
 def enumerated(run, objects):         # compat/Enumerated26.swift
@@ -260,7 +292,12 @@ def main():
     # What real apps name, and what iOS 18.6 has: the SDK's stubs leave many names out.
     wanted |= {l.split()[0] for l in (SHIMS / 'missing/wanted.txt').read_text().splitlines() if l.strip()}
     wanted |= set((HERE / 'sdk-names.txt').read_text().split())         # which the SDK of iOS lists and the Mac's does not
-    exists18 = set((REF.parent / '18.6/have.txt').read_text().split('\n'))
+    exists18 = set((REF.parent / LATER / 'have.txt').read_text().split('\n'))
+    if HOST >= 18:      # the initializers named in place of the SDK's inlined ones must be in the system, or the call is to nothing
+        named = re.findall(r'#if ENCORE_HOST18\n(?://.*\n)*@_silgen_name\("([^"]+)"\)', (SHIMS / 'missing/swiftui/SmallTypes.swift').read_text())
+        if len(named) < 2 or not all(('_' + n) in have17 or n in have17 for n in named):
+            like = sorted(s for s in have17 if re.search(r'7(?:SectionV|ForEachV).*(?:6footer|2id7content).*cfC$', s))
+            sys.exit('not in iOS %s: %s\nwhat it has:\n%s' % (VERSION, [n for n in named if ('_' + n) not in have17 and n not in have17], '\n'.join(like)))
     def source(s):          # @State is a macro in the SDK, and its plug-in comes with Xcode only. The type under it does the same.
         path = edited(s); text = path.read_text(); plain = re.sub(r'@State\b', '@EncorePlainState', text)
         if plain == text: return path
@@ -307,8 +344,8 @@ def main():
         for path in ranges:
             text = (SWIFT_SOURCES / path.name).read_text()
             path.write_text(text.replace('subranges.ranges.enumerated().reversed()', 'Array(subranges.ranges.enumerated()).reversed()'))
-        objects['RangeSet'] = OUT / 'RangeSet.o'
-        jobs.append(pool.submit(run, 'RangeSet', ['xcrun', 'swiftc', '-target', mac_sdk.target('26.0'), *mac_sdk.SWIFT, '-enable-upcoming-feature', 'ConciseMagicFile', '-parse-as-library', '-module-name', 'EncoreRangeSet', '-module-abi-name', 'Swift',
+        if HOST < 18: objects['RangeSet'] = OUT / 'RangeSet.o'
+        if HOST < 18: jobs.append(pool.submit(run, 'RangeSet', ['xcrun', 'swiftc', '-target', mac_sdk.target('26.0'), *mac_sdk.SWIFT, '-enable-upcoming-feature', 'ConciseMagicFile', '-parse-as-library', '-module-name', 'EncoreRangeSet', '-module-abi-name', 'Swift',
             '-O', '-wmo', '-enable-library-evolution', '-enable-builtin-module', '-suppress-warnings', '-Xfrontend', '-disable-availability-checking',
             *(f for v in ('5.9', '6.0', '6.1', '6.2') for f in ('-Xfrontend', '-define-availability', '-Xfrontend', 'SwiftStdlib %s:iOS 17.0' % v)),
             '-emit-object', ROOT / 'scripts/modern/swiftrt/proto/StdlibInternals.swift', *ranges, SHIMS / 'missing/runtime/RangeSetOperations.swift', '-o', objects['RangeSet']]))
@@ -456,6 +493,14 @@ def main():
     have = sorted(s for s in provided if (s in wanted or s in sdk or s in exists18) and s not in have17)
     # A salvaged group that gives nothing the system lacks is not linked.
     idle = {g[0] for g in SALVAGED} - {provided[s] for s in have}
+    # One that defines what another linked object calls, or a name that has to be exported, is needed all the same. On iOS 17 these were
+    # MODULES, linked whatever they gave; on iOS 18 every group is salvaged.
+    must = set(FORCED) | set(REPLACED.values()) | set(OWN) | set(STANDINS)
+    while True:
+        used = {s for n in set(objects) - idle for s in undefined_names(objects[n])} | must
+        back = {n for n in idle if n in objects and used & set(defined_names(objects[n]))}
+        if not back: break
+        idle -= back
     use = set(objects) - idle
     print('not needed:', ' '.join(sorted(n for n in idle if n in objects)))
     (OUT / 'exports').write_text('\n'.join(have + [s for s in [*FORCED, *REPLACED.values(), *OWN, *STANDINS] if s not in have]) + '\n')
@@ -463,14 +508,14 @@ def main():
     frameworks = 'CoreLocation Foundation Combine UIKit CoreGraphics StoreKit AppIntents WidgetKit SwiftUI HealthKit AuthenticationServices Contacts CryptoKit AVFoundation CoreMedia ImageIO IOSurface VideoToolbox Metal QuartzCore Charts Translation AVKit Accessibility PencilKit PassKit Symbols Accelerate ExtensionFoundation CoreSpotlight Network Security _AppIntents_SwiftUI _AVKit_SwiftUI _AuthenticationServices_SwiftUI _MapKit_SwiftUI MapKit VisionKit Vision CoreML LocalAuthentication UniformTypeIdentifiers CoreTransferable WebKit ShazamKit Photos JavaScriptCore SwiftData CoreData TipKit CoreText ActivityKit Intents MediaPlayer AudioToolbox CoreAudio CoreVideo QuickLook PhotosUI ContactsUI EventKit UserNotifications BackgroundTasks CoreBluetooth SpriteKit SceneKit ARKit RealityKit GameKit NaturalLanguage Speech CloudKit CoreMotion CoreImage AVFAudio'.split()
     linked = [mac_sdk.as_ios(objects[n], OUT / ('ios_' + objects[n].name)) for n in sorted(use)]
     # Swift asks by another name whether the system is new enough in code for Catalyst, which iOS does not have.
-    _, code, error = run('Version', ['clang', '-target', 'arm64-apple-ios17.0', '-c', SHIMS / 'subviews/Version.s', '-o', OUT / 'Version.o'])
+    _, code, error = run('Version', ['clang', '-target', 'arm64-apple-ios%d.0' % HOST, '-c', SHIMS / 'subviews/Version.s', '-o', OUT / 'Version.o'])
     if code: sys.exit(error)
-    link = mac_sdk.link_library(OUT / 'EncoreApps17.dylib', [*linked, OUT / 'Version.o'], '/usr/lib/EncoreApps16.dylib', '17.0', REF / 'tbds', REF.parent / '18.6/tbds', frameworks,
+    link = mac_sdk.link_library(OUT / LIBRARY, [*linked, OUT / 'Version.o'], '/usr/lib/EncoreApps16.dylib', '%d.0' % HOST, REF / 'tbds', REF.parent / LATER / 'tbds', frameworks,
                                 ['-exported_symbols_list', OUT / 'exports', '-alias_list', OUT / 'aliases'])
     _, code, error = run('link', link)
     print('linked' if not code else 'LINK FAILED\n' + error[-6000:], len(have), 'names from', len(use), 'sources')
     if not code:            # a hidden one is not exported although it is asked for, and an app would get NULL
-        real = set(defined_names(OUT / 'EncoreApps17.dylib'))
+        real = set(defined_names(OUT / LIBRARY))
         hidden = [n for n in [*have, *FORCED, *REPLACED.values(), *OWN, *STANDINS] if n not in real]
         for n in hidden: print('HIDDEN', n)
         code = bool(hidden)
@@ -479,11 +524,11 @@ def main():
     split = set()
     _, empty, error = run('empty', ['clang', '-target', 'arm64-apple-ios17.0', '-x', 'c', '-c', '/dev/null', '-o', OUT / 'empty.o'])
     if empty: sys.exit(error)
-    for leaf in ('libswift_errno', 'libswift_stdio', 'libswift_signal'):
+    for leaf in ('libswift_errno', 'libswift_stdio', 'libswift_signal') if HOST < 18 else ():      # iOS 18 has them
         name, code2, error = run(leaf, ['xcrun', 'ld', '-dylib', '-arch', 'arm64', '-platform_version', 'ios', '17.0', mac_sdk.SDK_VERSION, OUT / 'empty.o', '-o', OUT / (leaf + '.dylib'),
                                        '-install_name', '/usr/lib/swift/%s.dylib' % leaf, '-reexport_library', darwin, REF / 'tbds/libSystem.B.dylib.tbd'])
         if code2: print('LINK FAILED', leaf, error[-600:]); code = code or code2
-    whole = set(re.findall(r"_\$s[\w$]+", darwin.read_text()))
+    whole = set(re.findall(r"_\$s[\w$]+", darwin.read_text())) if HOST < 18 else set()      # nothing is split for iOS 18
     for n in (1, 2, 3):
         split |= whole & {'_' + x.lstrip('_') for x in re.findall(r"_\$s[\w$]+", (Path(mac_sdk.SDK) / ('usr/lib/swift/libswift_DarwinFoundation%d.tbd' % n)).read_text())}
     data = OUT / 'data'; data.mkdir(exist_ok=True)
@@ -493,6 +538,8 @@ def main():
     print('split overlay names', len(split))
     print('of the wanted', len(wanted), 'missing still', len(wanted - set(have)))
     (OUT / 'left').write_text('\n'.join(sorted(wanted - set(have))) + '\n')
+    # What apps name that neither this system nor the library has: an app that calls one finds NULL.
+    (OUT / 'absent').write_text('\n'.join(sorted((wanted | sdk) - set(have) - have17 - set(provided))) + '\n')
     return code or bool(twice)
 
 

@@ -1,6 +1,6 @@
 #pragma once
 // Which part of Encore Lite a phone uses. The hooks, encore-patch and the control app are built once and are the same everywhere: what differs
-// between iOS 15, 16 and 17 is in ios15/system.h, ios16/system.h and ios17/system.h, and each has its own libraries. Nobody who uses it has to know.
+// between iOS 15, 16, 17 and 18 is in ios15/system.h, ios16/system.h, ios17/system.h and ios18/system.h, and each has its own libraries. Nobody who uses it has to know.
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -37,10 +37,11 @@ typedef struct {
 #include "ios15/system.h"
 #include "ios16/system.h"
 #include "ios17/system.h"
+#include "ios18/system.h"
 
 // NULL: an iOS that Encore Lite does not know, where nothing may be touched.
 static inline const ELSystem *ELSystemFor(NSOperatingSystemVersion v) {
-    const ELSystem *all[] = {&kSystem15, &kSystem16, &kSystem17};
+    const ELSystem *all[] = {&kSystem15, &kSystem16, &kSystem17, &kSystem18};
     for (size_t i = 0; i < sizeof all / sizeof *all; i++)
         if (all[i]->major == v.majorVersion && v.minorVersion >= all[i]->oldestMinor && (all[i]->newestMinor < 0 || v.minorVersion <= all[i]->newestMinor)) return all[i];
     return NULL;

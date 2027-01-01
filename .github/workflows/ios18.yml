@@ -1,0 +1,95 @@
+name: Build the iOS 18.6 packages
+on:
+  workflow_dispatch:
+  push:
+    branches: [ios18]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          brew install ldid blacktop/tap/ipsw
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install numpy
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          swiftc --version
+      - name: Which systems it takes
+        run: python3 tweak/tests/system15.py
+      - name: Swift sources
+        run: bash scripts/modern/swiftrt/fetch_sources.sh
+      - name: Read iOS 18.6 and 26.2 from Apple's firmware (iPhone 11 Pro Max)
+        shell: bash
+        run: |
+          read_system() {   # name in the tree, version of the firmware
+            dir="$RUNNER_TEMP/cache-$1"
+            mkdir -p "$dir"
+            url=$(ipsw download ipsw --device iPhone12,5 --version "$2" --urls | head -1)
+            test -n "$url"
+            echo "$1: $url"
+            ipsw extract --dyld --dyld-arch arm64e --remote "$url" --output "$dir"
+            main=$(find "$dir" -name dyld_shared_cache_arm64e | head -1)
+            test -n "$main"
+            python3 tweak/ios17/reference.py "$1" "$(dirname "$main")"
+            if [ "$1" = 18.6 ]; then    # where the app of Claude stops in task creation (libswift_Concurrency + 0x62db4); for reading only
+              mkdir -p logs "$RUNNER_TEMP/conc"
+              ( ipsw dyld extract "$main" libswift_Concurrency.dylib --output "$RUNNER_TEMP/conc" &&
+                lib=$(find "$RUNNER_TEMP/conc" -name 'libswift_Concurrency.dylib' | head -1) &&
+                base=$(xcrun otool -l "$lib" | awk '/segname __TEXT$/{getline; print $2; exit}') &&
+                xcrun llvm-objdump -d --no-show-raw-insn --start-address=$((base + 0x62900)) --stop-address=$((base + 0x62e40)) "$lib" ) \
+                > logs/diag-concurrency-18.6.txt 2>&1 || true
+            fi
+            rm -rf "$dir"
+          }
+          read_system 18.6 18.6.2
+          read_system 26.2 26.2
+      - name: Build the 18.6 library
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 tweak/ios17/build_compat.py 18.6 2>&1 | tee build-18.6.log
+          # Names iOS 18.6 lacks that real apps were seen to call (the widget of Claude): the library has to give them.
+          for n in carPlay smartStack watchFace; do
+            grep -qx "_\$s9WidgetKit0A8LocationV${#n}${n}ACvgZ" build/ios17/ref/18.6/compat/exports || { echo "WidgetLocation.$n is not exported"; exit 1; }
+          done
+          for f in exports data/forced.txt; do   # the app of Claude creates its tasks through ours (tweak/ios18/TaskCreate18.c)
+            grep -qx _swift_task_create "build/ios17/ref/18.6/compat/$f" || { echo "swift_task_create is not in $f"; exit 1; }
+          done
+          for n in '_$s7SwiftUI4ViewPAAE13listRowInsetsyQrAA4EdgeO3SetV_12CoreGraphics7CGFloatVSgtFQOMQ' \
+                   '_$s7SwiftUI4ViewPAAE18listSectionMarginsyQrAA4EdgeO3SetV_12CoreGraphics7CGFloatVSgtFQOMQ' \
+                   '_$s7SwiftUI4ViewPAAE21containerCornerOffset_9sizeToFitQrAA4EdgeO3SetV_SbtFQOMQ' \
+                   '_$s7SwiftUI14ScrollPositionV1y12CoreGraphics7CGFloatVSgvg'; do   # what the views of Claude are made of (Glass17.swift)
+            grep -qxF "$n" build/ios17/ref/18.6/compat/exports || { echo "$n is not exported"; exit 1; }
+          done
+      - name: Repack the released packages
+        shell: bash
+        run: |
+          fetch() {   # architecture, SHA-256 of the released 0.6.12 package
+            curl -fsSL "https://repo.px86.dev/debs/dev.px86.encore-lite_0.6.12_$1.deb" -o "$RUNNER_TEMP/$1.deb"
+            echo "$2  $RUNNER_TEMP/$1.deb" | shasum -a 256 -c -
+            python3 tweak/ios18/repack.py "$RUNNER_TEMP/$1.deb"
+          }
+          fetch iphoneos-arm64 cdc58cfb6a85360e5222405ed895deaa1094994d00fadd22404475c8f390961f
+          fetch iphoneos-arm64e 852f62665a6a1f8f345d1735f10773f17edc360c3231dbcfdcb293b5f87afd8d
+      - name: Logs of what was left out
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p logs
+          cp build-18.6.log logs/ 2>/dev/null || true
+          out=build/ios17/ref/18.6/compat
+          cp "$out/left" "$out/exports" "$out/absent" logs/ 2>/dev/null || true
+          grep -hE "WidgetLocation|0A8LocationV" build/ios17/ref/18.6/have.txt > logs/have18-widgetlocation.txt || true
+          gzip -c build/ios17/ref/18.6/have.txt > logs/have-18.6.txt.gz || true
+          for d in "$out"/*/; do [ -f "$d/log" ] && cp "$d/log" "logs/salvage-$(basename "$d").log"; done; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: encore-lite-ios18.6
+          path: |
+            build/tweak/*.deb
+            logs/

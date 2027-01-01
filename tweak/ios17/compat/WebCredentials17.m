@@ -1,6 +1,7 @@
 // ASAuthorizationWebBrowserPublicKeyCredentialManager (iOS 17.4), for browsers that offer the phone's passkeys: here always refused.
 #import <Foundation/Foundation.h>
 
+#ifndef ENCORE_HAS_17_4      // iOS 17.4 and later have the class themselves
 enum { Denied = 1 };
 __attribute__((objc_runtime_name("ASAuthorizationWebBrowserPublicKeyCredentialManager"))) @interface EncoreWebCredentials : NSObject
 @end
@@ -10,6 +11,7 @@ __attribute__((objc_runtime_name("ASAuthorizationWebBrowserPublicKeyCredentialMa
 - (void)requestAuthorizationForPublicKeyCredentials:(void (^)(NSInteger))done { dispatch_async(dispatch_get_main_queue(), ^{ done(Denied); }); }
 - (void)platformCredentialsForRelyingParty:(NSString *)party completionHandler:(void (^)(NSArray *))done { dispatch_async(dispatch_get_main_queue(), ^{ done(@[]); }); }
 @end
+#endif
 
 // ScrollTargetBehavior._updateEnvironment(_:context:), what SwiftUI does for a behaviour that has none of its own: nothing.
 __attribute__((visibility("default"))) void encore_update_environment(void)
